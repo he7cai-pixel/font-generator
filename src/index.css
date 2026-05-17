@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 全局样式 */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c4b5fd;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #7C3AED;
+}
+
+/* 字体预览效果 */
+.font-preview-calligraphy {
+  font-family: 'STKaiti', 'KaiTi', '楷体', serif;
+  font-weight: bold;
+}
+
+.font-preview-modern {
+  font-family: 'PingFang SC', 'Microsoft YaHei', '微软雅黑', sans-serif;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.font-preview-artistic {
+  font-family: 'Hiragino Sans GB', 'STHeiti', '华文黑体', sans-serif;
+  font-weight: bold;
+  font-style: italic;
+}

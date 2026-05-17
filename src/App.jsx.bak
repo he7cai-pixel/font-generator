@@ -1,0 +1,389 @@
+import React, { useState, useCallback, useEffect } from 'react'
+import { Box, Paper, Typography, Snackbar, Alert, Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Drawer, IconButton, Fab, Tooltip, Zoom } from '@mui/material'
+import { Menu as MenuIcon, Headset as HeadsetIcon } from '@mui/icons-material'
+import Navbar from './components/Navbar'
+import Sidebar from './components/Sidebar'
+import FontConfig from './components/FontConfig'
+import ReferenceInspiration from './components/ReferenceInspiration'
+import GenerationHistory from './components/GenerationHistory'
+import { fontList } from './mock/fonts'
+import { generateAIFont, renderText } from './utils/fontGenerator'
+import { loadFont } from './utils/fontLoader'
+
+// ──────────────── localStorage 工具 ────────────────
+const STORAGE_KEYS = {
+  history: 'hecai-font-history',
+  config: 'hecai-font-config',
+  copyrightName: 'hecai-font-copyright-name',
+}
+
+function loadFromStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : fallback
+  } catch { return fallback }
+}
+
+function saveToStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
+}
+
+// ──────────────── 主应用 ────────────────
+function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileDrawer, setMobileDrawer] = useState(false)
+
+  // 从 localStorage 恢复
+  const [history, setHistory] = useState(() => loadFromStorage(STORAGE_KEYS.history, []))
+  const [mainTab, setMainTab] = useState('history')
+  const [inspirationFilter, setInspirationFilter] = useState('all')
+  const [loading, setLoading] = useState(false)
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' })
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false)
+
+  // 版权命名弹窗
+  const [namingDialog, setNamingDialog] = useState(false)
+  const [copyrightName, setCopyrightName] = useState(() => loadFromStorage(STORAGE_KEYS.copyrightName, ''))
+
+  // 配置
+  const savedConfig = loadFromStorage(STORAGE_KEYS.config, null)
+  const [config, setConfig] = useState({
+    text: '',
+    direction: 'horizontal',
+    effects: ['书法体'],
+    selectedFont: fontList[0],
+    fontSize: 120,
+    ...savedConfig,
+  })
+
+  // 持久化
+  useEffect(() => { saveToStorage(STORAGE_KEYS.history, history) }, [history])
+  useEffect(() => { saveToStorage(STORAGE_KEYS.config, { text: config.text, direction: config.direction, effects: config.effects, fontSize: config.fontSize, selectedFontId: config.selectedFont?.id }) }, [config.text, config.direction, config.effects, config.fontSize, config.selectedFont?.id])
+  useEffect(() => { saveToStorage(STORAGE_KEYS.copyrightName, copyrightName) }, [copyrightName])
+
+  const showSnackbar = useCallback((message, severity = 'success') => {
+    setSnackbar({ open: true, message, severity })
+  }, [])
+
+  const handleGenerate = async () => {
+    if (!config.text.trim()) { showSnackbar('请输入文字内容', 'warning'); return }
+    if (!config.selectedFont) { showSnackbar('请选择字体', 'warning'); return }
+    setNamingDialog(true)
+  }
+
+  const confirmGenerate = async () => {
+    setNamingDialog(false)
+    setLoading(true)
+    showSnackbar('AI字体生成中...', 'info')
+
+    try {
+      const font = config.selectedFont
+      if (font.fontKey) await loadFont(font.fontKey)
+
+      const fontSize = config.fontSize || 120
+      const result = await generateAIFont({
+        text: config.text,
+        fontFamily: font.fontFamily,
+        style: font.style,
+        direction: config.direction,
+      })
+
+      const imageUrl = await renderText({
+        text: config.text,
+        fontFamily: font.fontFamily,
+        direction: config.direction,
+        effects: config.effects,
+        canvasWidth: 1200,
+        canvasHeight: 800,
+        fontSize,
+        copyrightName: copyrightName || font.name,
+      })
+
+      const newItem = {
+        id: Date.now(),
+        text: config.text,
+        font: { ...font },
+        direction: config.direction,
+        effects: [...config.effects],
+        fontSize,
+        copyrightOwner: copyrightName || '匿名用户',
+        createdAt: new Date().toISOString(),
+        imageUrl,
+        fontId: result.fontId,
+        copyright: `${copyrightName || '用户'}AI版权字体 · 自主版权`,
+        isAIGenerated: true,
+        favorited: false,
+      }
+
+      setHistory(prev => [newItem, ...prev].slice(0, 100))
+      setLoading(false)
+      setMainTab('history')
+      showSnackbar(`"${copyrightName || '用户'}"的版权字体生成成功！`)
+    } catch (err) {
+      setLoading(false)
+      showSnackbar('生成失败：' + err.message, 'error')
+    }
+  }
+
+  const handleDelete = (id) => {
+    setHistory(prev => prev.filter(item => item.id !== id))
+    showSnackbar('已删除', 'info')
+  }
+
+  const handleToggleFavorite = (id) => {
+    setHistory(prev => prev.map(item =>
+      item.id === id ? { ...item, favorited: !item.favorited } : item
+    ))
+  }
+
+  const handleClearHistory = () => {
+    setHistory([])
+    showSnackbar('历史记录已清空', 'info')
+  }
+
+  const handleDownload = (item) => {
+    if (item.imageUrl) {
+      const link = document.createElement('a')
+      link.download = `${item.text}-${item.copyrightOwner || '贺彩'}AI版权字体.png`
+      link.href = item.imageUrl
+      link.click()
+      showSnackbar(`下载：${item.text}`, 'success')
+    } else {
+      showSnackbar('暂无可下载的图片', 'warning')
+    }
+  }
+
+  const handleUse = (item) => {
+    setConfig({
+      text: item.text,
+      direction: item.direction,
+      effects: [...(item.effects || [])],
+      selectedFont: item.font || fontList[0],
+      fontSize: item.fontSize || 120,
+    })
+    showSnackbar('已应用到配置区', 'success')
+    setMobileDrawer(false)
+  }
+
+  const handleApplyInspiration = (inspiration, font) => {
+    setConfig({
+      text: inspiration.text,
+      direction: inspiration.direction || 'horizontal',
+      effects: [inspiration.style === 'calligraphy' ? '书法体' : inspiration.style === 'modern' ? '现代体' : '艺术体'],
+      selectedFont: font || fontList[0],
+      fontSize: 120,
+    })
+    showSnackbar('已应用到配置区', 'success')
+    setMobileDrawer(false)
+  }
+
+  // 配置面板内容（桌面端和移动端抽屉共享）
+  const configPanel = (
+    <FontConfig config={config} onConfigChange={setConfig} onGenerate={handleGenerate} loading={loading} />
+  )
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden', bgcolor: '#f5f5f5' }}>
+      <Navbar />
+      <Box sx={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+        <Sidebar collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
+
+        {/* 桌面端配置面板 - xfun风格白色圆角 */}
+        <Box sx={{
+          width: { xs: '100%', md: 380 }, minWidth: { md: 380 },
+          display: { xs: 'none', md: 'flex' }, flexDirection: 'column',
+          p: 2, bgcolor: '#f5f5f5', overflow: 'hidden',
+        }}>
+          <Paper elevation={0} sx={{
+            flex: 1, borderRadius: 3, overflow: 'auto',
+            border: '1px solid #e8e8e8', bgcolor: 'white',
+          }}>
+            {configPanel}
+          </Paper>
+        </Box>
+
+        {/* 结果展示区 */}
+        <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', bgcolor: 'white' }}>
+          {/* Tab切换 - xfun风格 */}
+          <Box sx={{
+            display: 'flex', alignItems: 'center',
+            px: { xs: 2, md: 3 }, pt: 2, pb: 0,
+            borderBottom: '1px solid #e8e8e8', bgcolor: 'white',
+          }}>
+            {/* 生成历史 Tab */}
+            <Box
+              onClick={() => setMainTab('history')}
+              sx={{
+                px: 2, py: 1.2, cursor: 'pointer', position: 'relative',
+                color: mainTab === 'history' ? '#1a1a1a' : '#999',
+                fontWeight: mainTab === 'history' ? 700 : 400,
+                fontSize: '0.9rem',
+                transition: 'color 0.2s',
+                '&:hover': { color: mainTab === 'history' ? '#1a1a1a' : '#666' },
+              }}
+            >
+              生成历史
+              {mainTab === 'history' && (
+                <Box sx={{
+                  position: 'absolute', bottom: 0, left: 0, right: 0,
+                  height: '2.5px', bgcolor: '#1a1a1a', borderRadius: '2px 2px 0 0',
+                }} />
+              )}
+            </Box>
+
+            {/* 参考灵感 Tab */}
+            <Box
+              onClick={() => setMainTab('inspiration')}
+              sx={{
+                px: 2, py: 1.2, cursor: 'pointer', position: 'relative',
+                color: mainTab === 'inspiration' ? '#1a1a1a' : '#999',
+                fontWeight: mainTab === 'inspiration' ? 700 : 400,
+                fontSize: '0.9rem',
+                transition: 'color 0.2s',
+                '&:hover': { color: mainTab === 'inspiration' ? '#1a1a1a' : '#666' },
+              }}
+            >
+              参考灵感
+              {mainTab === 'inspiration' && (
+                <Box sx={{
+                  position: 'absolute', bottom: 0, left: 0, right: 0,
+                  height: '2.5px', bgcolor: '#1a1a1a', borderRadius: '2px 2px 0 0',
+                }} />
+              )}
+            </Box>
+
+            {/* 清空历史按钮 */}
+            {mainTab === 'history' && history.length > 0 && (
+              <Typography
+                onClick={handleClearHistory}
+                sx={{
+                  ml: 'auto', alignSelf: 'center',
+                  color: 'error.main', fontSize: '0.75rem', cursor: 'pointer',
+                  '&:hover': { textDecoration: 'underline' },
+                }}
+              >
+                清空全部
+              </Typography>
+            )}
+          </Box>
+
+          {/* 内容 */}
+          <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            {mainTab === 'inspiration' ? (
+              <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2, md: 3 }, py: 2 }}>
+                <ReferenceInspiration filter={inspirationFilter} onFilterChange={setInspirationFilter} onApply={handleApplyInspiration} />
+              </Box>
+            ) : (
+              <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2, md: 3 }, py: 2 }}>
+                <GenerationHistory
+                  history={history}
+                  onDelete={handleDelete}
+                  onDownload={handleDownload}
+                  onUse={handleUse}
+                  onToggleFavorite={handleToggleFavorite}
+                  showFavoritesOnly={showFavoritesOnly}
+                  onToggleFavoritesFilter={setShowFavoritesOnly}
+                />
+              </Box>
+            )}
+          </Box>
+        </Box>
+      </Box>
+
+      {/* 移动端配置面板抽屉 */}
+      <Drawer
+        anchor="left"
+        open={mobileDrawer}
+        onClose={() => setMobileDrawer(false)}
+        PaperProps={{ sx: { width: '85vw', maxWidth: 400 } }}
+      >
+        {configPanel}
+      </Drawer>
+
+      {/* 移动端浮动按钮 */}
+      <Zoom in>
+        <Fab
+          color="primary"
+          size="medium"
+          onClick={() => setMobileDrawer(true)}
+          sx={{
+            display: { md: 'none' },
+            position: 'fixed',
+            bottom: 80,
+            left: 16,
+            zIndex: 1200,
+            background: 'linear-gradient(135deg, #7C3AED, #A855F7)',
+            boxShadow: '0 4px 15px rgba(124,58,237,0.4)',
+          }}
+        >
+          <MenuIcon />
+        </Fab>
+      </Zoom>
+
+      {/* 右侧悬浮客服按钮 - xfun风格 */}
+      <Tooltip title="联系客服" placement="left">
+        <Fab
+          size="medium"
+          sx={{
+            position: 'fixed',
+            bottom: 24,
+            right: 24,
+            zIndex: 1200,
+            width: 52,
+            height: 52,
+            background: 'linear-gradient(135deg, #7C3AED, #A855F7)',
+            boxShadow: '0 4px 20px rgba(124,58,237,0.4)',
+            color: 'white',
+            '&:hover': {
+              background: 'linear-gradient(135deg, #6D28D9, #9333EA)',
+              boxShadow: '0 6px 24px rgba(124,58,237,0.5)',
+            },
+          }}
+        >
+          <HeadsetIcon sx={{ fontSize: 22 }} />
+        </Fab>
+      </Tooltip>
+
+      {/* 简洁底部 */}
+      <Box sx={{ py: 0.6, textAlign: 'center', borderTop: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
+        <Typography variant="caption" sx={{ color: '#bbb', fontSize: '0.65rem' }}>
+          贺彩AI版权字体 · 自主版权 · 合法商用
+        </Typography>
+      </Box>
+
+      {/* 版权命名弹窗 */}
+      <Dialog open={namingDialog} onClose={() => setNamingDialog(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ fontWeight: 700, fontSize: '1.1rem' }}>为你的版权字体命名</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ mb: 2, color: 'text.secondary' }}>
+            生成的字体将以你的名字标注版权。输入你的名字或品牌名称：
+          </Typography>
+          <TextField
+            fullWidth
+            placeholder="输入你的名字或品牌名（如：张三 / 某某品牌）"
+            value={copyrightName}
+            onChange={(e) => setCopyrightName(e.target.value)}
+            size="small"
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+            autoFocus
+            onKeyDown={(e) => { if (e.key === 'Enter') confirmGenerate() }}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setNamingDialog(false)} sx={{ borderRadius: 2 }}>取消</Button>
+          <Button onClick={confirmGenerate} variant="contained" disabled={!config.text.trim()}
+            sx={{ borderRadius: 2, background: 'linear-gradient(135deg, #7C3AED, #A855F7)' }}>
+            开始生成
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Snackbar */}
+      <Snackbar open={snackbar.open} autoHideDuration={3000} onClose={() => setSnackbar({ ...snackbar, open: false })} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
+        <Alert severity={snackbar.severity} sx={{ borderRadius: 2 }}>{snackbar.message}</Alert>
+      </Snackbar>
+    </Box>
+  )
+}
+
+export default App
